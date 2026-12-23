@@ -1,0 +1,12 @@
+name: AGC learning project
+on: [push, pull_request]
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - name: Run interpreter and port tests
+        run: python -m unittest discover -s my_emulator/tests -t .
