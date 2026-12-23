@@ -1,15 +1,16 @@
 # Exercise notes
 
-1. The demo reads the octal words at `LEFT` and `RIGHT`; `RESULT` should equal
-   their sum as a signed integer.
-2. In 15-bit one's complement, `OCT 37776` represents -1. Its one's
-   complement is +1. Add a focused unit test rather than relying only on the
-   command-line example.
-3. `TCF START` never reaches `HALT`; `AGC.run(max_steps=...)` should raise a
-   `RuntimeError` when the limit is reached.
-4. The Python port uses a Taylor polynomial and double precision. It omits the
-   original's fixed-point scaling, coefficients, instruction sequence, and
-   rounding behavior.
-5. Answers vary. A good first candidate has a short entry point and few
-   external dependencies; record the exact AGC file and labels you plan to
-   study.
+1. `RESULT` should equal the signed sum of the two octal data words.
+2. `CCS` selects paths in this order: positive, positive zero, negative,
+   negative zero. For positive and negative nonzero values, `A` receives the
+   absolute value minus one.
+3. `XCH` leaves the old memory word in `A`; `MASK` clears every bit not set in
+   its operand.
+4. The port follows the source's scaled argument and coefficient polynomial,
+   but uses a compact `remainder`-based range reduction rather than the
+   assembly's `LIMITS`/index control flow.
+5. The quantized polynomial should stay within the test tolerance of
+   `3e-4` on the sampled inputs. The error varies because each multiply drops
+   fractional bits.
+6. Answers vary. Record the source file, entry label, state it expects, and
+   helper routines it calls before selecting a porting target.

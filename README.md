@@ -105,8 +105,8 @@ out [Virtual AGC][8].
 This repository also contains my own experiments alongside the historical
 transcriptions. The original source files remain unchanged; the additions are
 a small Python interpreter for a documented subset of AGC instructions, a
-behavioral port of the Luminary sine/cosine routine, and a short set of lessons
-and exercises.
+fixed-point model of the Luminary sine/cosine routine, and a short set of
+lessons and exercises.
 
 - [Run the miniature interpreter](my_emulator/README.md)
 - [Follow the lessons](lessons/01-agc-architecture.md)

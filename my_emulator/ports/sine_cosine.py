@@ -1,55 +1,60 @@
-"""A behavioral Python port of the Luminary single-precision trig routine.
+"""A fixed-point model of Luminary's single-precision sine/cosine routine.
 
-The original routine uses AGC fixed-point arithmetic and its own range
-reduction. This version keeps the scaled-at-pi interface but uses a Taylor
-polynomial and Python double precision, so results are approximate rather
-than bit-for-bit AGC outputs.
+This follows the source routine's scaled-at-pi interface, octal polynomial
+constants, and Horner evaluation. It remains a software model: multiplier
+timing, all AGC overflow cases, and the complete assembly range-reduction
+sequence are outside its scope.
 """
 
 import math
 
+from my_emulator.agc import decode_word
 
-def _sin_reduced(angle: float) -> float:
-    squared = angle * angle
-    return angle * (
-        1
-        + squared
-        * (
-            -1 / math.factorial(3)
-            + squared
-            * (
-                1 / math.factorial(5)
-                + squared
-                * (
-                    -1 / math.factorial(7)
-                    + squared
-                    * (1 / math.factorial(9) - squared / math.factorial(11))
-                )
-            )
-        )
-    )
+FRACTION_BITS = 14
+SCALE = 1 << FRACTION_BITS
+MAX_FIXED = SCALE - 1
+
+# These are the octal constants documented in Luminary099's fixed-fixed pool.
+C1_OVER_2 = decode_word(0o31103)
+C3_OVER_2 = decode_word(0o65552)
+C5_OVER_2 = decode_word(0o01124)
 
 
-def _fold_for_sine(angle: float) -> tuple[float, float]:
-    angle = math.remainder(angle, math.tau)
-    sign = 1.0
-    if angle > math.pi / 2:
-        angle = math.pi - angle
-    elif angle < -math.pi / 2:
-        angle = -math.pi - angle
-    if angle < 0:
-        sign = -1.0
-        angle = -angle
-    return angle, sign
+def _multiply_fixed(left: int, right: int) -> int:
+    """Multiply Q1.14 values, truncating the discarded fractional bits."""
+    product = left * right
+    magnitude = abs(product) // SCALE
+    return magnitude if product >= 0 else -magnitude
+
+
+def _reduced_sine_word(units: float) -> int:
+    if not math.isfinite(units):
+        raise ValueError("angle must be finite")
+
+    reduced = math.remainder(units, 2.0)
+    if reduced > 0.5:
+        reduced = 1.0 - reduced
+    elif reduced < -0.5:
+        reduced = -1.0 - reduced
+
+    if reduced == 0.5:
+        return MAX_FIXED
+    if reduced == -0.5:
+        return -MAX_FIXED
+
+    argument = 2 * round(reduced * SCALE)
+    argument_squared = _multiply_fixed(argument, argument)
+    polynomial = _multiply_fixed(argument_squared, C5_OVER_2) + C3_OVER_2
+    polynomial = _multiply_fixed(argument_squared, polynomial) + C1_OVER_2
+    result = 2 * _multiply_fixed(argument, polynomial)
+    return max(-MAX_FIXED, min(MAX_FIXED, result))
 
 
 def sin_at_pi(units: float) -> float:
-    """Return an approximation to sin(pi * units), where 1 unit represents pi."""
-    angle, sign = _fold_for_sine(math.pi * units)
-    return sign * _sin_reduced(angle)
+    """Approximate sin(pi * units) using the Luminary polynomial constants."""
+    return _reduced_sine_word(units) / SCALE
 
 
 def cos_at_pi(units: float) -> float:
-    """Return an approximation to cos(pi * units), where 1 unit represents pi."""
-    angle, sign = _fold_for_sine(math.pi * units + math.pi / 2)
-    return sign * _sin_reduced(angle)
+    """Approximate cos(pi * units) by the sine routine's quarter-turn offset."""
+    return sin_at_pi(units + 0.5)
