@@ -7,13 +7,15 @@ the input, and evaluates a polynomial using fixed-point operations. Its
 coefficients (`C1/2`, `C3/2`, `C5/2`) are in
 [`FIXED_FIXED_CONSTANT_POOL.agc`](../Luminary099/FIXED_FIXED_CONSTANT_POOL.agc).
 
-[`sine_cosine.py`](../my_emulator/ports/sine_cosine.py) is a behavioral Python
-port of that interface, not a bit-for-bit translation. One scaled unit means
-π radians, so `sin_at_pi(0.5)` is approximately 1. The port uses Python
-double-precision values and a Taylor polynomial after angle folding; it does
-not reproduce the AGC's word scaling, exact coefficients, instruction
-sequence, or rounding. Keeping this difference explicit makes the code a
-useful comparison rather than a misleading claim of exact emulation.
+[`sine_cosine.py`](../my_emulator/ports/sine_cosine.py) models the source's
+scaled-at-π input, documented octal coefficients, and fixed-point Horner
+polynomial. One scaled unit means π radians. Products are quantized to a
+15-bit, Q1.14-style value after each multiplication.
+
+This is closer to the AGC routine, but still not a bit-for-bit translation.
+The model uses a compact mathematical range reduction instead of executing
+the assembly's full `INDEX`/`LIMITS` path, and it simplifies some AGC
+multiplier/overflow details.
 
 ## Source walkthrough
 
@@ -21,28 +23,33 @@ The source lines in `SINGLE_PRECISION_SUBROUTINES.agc` map to these steps:
 
 | AGC source | What it does |
 | :--------- | :----------- |
-| `SPCOS AD HALF` | Adjusts the argument for the cosine entry point before it joins the sine path. |
-| `SPSIN TS TEMK` | Saves the incoming argument in the scratch word `TEMK`. |
-| `TCF SPT` | Sends the normal entry path to shared processing. |
-| `SPT DOUBLE` / `TS TEMK` | Applies the AGC scaling step before polynomial evaluation. |
-| `POLLEY` through `AD C1/2` | Evaluates the fixed-point polynomial with the `C5/2`, `C3/2`, and `C1/2` constants. |
-| `DDOUBL` / `TS TEMK` | Adjusts the result in the AGC's double-precision representation. |
+| AGC source | What it does |
+| :--------- | :----------- |
+| `SPCOS AD HALF` | Shifts the cosine input by one-half scaled unit (π/2) before using the sine path. |
+| `SPSIN TS TEMK` | Saves the incoming argument in scratch word `TEMK`. |
+| `TCF SPT` | Transfers normal entry to shared processing. |
+| `SPT DOUBLE` / `TS TEMK` | Doubles the input word used by the polynomial. |
+| `EXTEND MP TEMK` / `TS SQ` | Forms the squared polynomial argument. |
+| `MP C5/2`, `AD C3/2`, `MP SQ`, `AD C1/2` | Evaluates the coefficient polynomial in Horner form. |
+| `MP TEMK` / `DDOUBL` | Multiplies by the argument and applies the final factor of two. |
 | `TC Q` | Returns to the caller. |
-| `ARG90` | Handles a special boundary case before returning. |
+| `ARG90` | Handles the special quarter-turn boundary. |
 
-The Python version keeps the scaled-angle interface and the shared sine/cosine
-behavior, while replacing the AGC's fixed-point polynomial path with a
-double-precision Taylor approximation. The table is a conceptual map, not a
-claim that the two instruction sequences produce identical intermediate
-values.
+The coefficients are stored as octal words in
+[`FIXED_FIXED_CONSTANT_POOL.agc`](../Luminary099/FIXED_FIXED_CONSTANT_POOL.agc):
+`C1/2 = 31103`, `C3/2 = 65552`, and `C5/2 = 01124`. The Python port decodes
+those same one's-complement words and uses a 14-bit fractional scale. Its
+intermediate multiply results truncate discarded fractional bits; the unit
+boundary is limited to the largest representable positive fixed-point word.
 
-The tests check cardinal angles, periodicity, and agreement with Python's
-standard-library trigonometry. They verify the modern port's contract, not the
-accuracy of the archival transcription.
+The tests check the four cardinal angles, periodicity, and sampled agreement
+with Python's standard-library trigonometry within a fixed-point tolerance.
+They validate this model, not the archival transcription or every AGC
+overflow/rounding case.
 
 ## Explore
 
 Compare the `SPCOS` entry, which adjusts the argument before entering the
-shared sine path, with `SPSIN`. Then inspect the constants in the fixed-fixed
-pool and consider what would need to change to preserve AGC precision and
-rounding.
+shared sine path, with `SPSIN`. Trace the coefficient operations against the
+Python Horner evaluation. Then consider how to replace the model's compact
+range reduction with the original `LIMITS` and index behavior.

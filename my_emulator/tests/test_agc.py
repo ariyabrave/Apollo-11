@@ -1,9 +1,69 @@
 import unittest
+from pathlib import Path
 
 from my_emulator.agc import AGC, Program, decode_word, encode_word
 
 
 class AGCInterpreterTests(unittest.TestCase):
+    def test_countdown_demo_uses_ccs_and_incr(self):
+        program_path = Path(__file__).resolve().parents[1] / "programs/countdown.agc"
+        source = program_path.read_text(encoding="utf-8")
+        machine = AGC(Program.assemble(source)).run()
+
+        self.assertEqual(machine.read("COUNT"), 0)
+        self.assertEqual(machine.read("TICKS"), 3)
+
+    def test_ccs_selects_one_of_four_sign_and_zero_paths(self):
+        source = """
+START   CCS     VALUE
+        TCF     POSITIVE
+        TCF     POSITIVE_ZERO
+        TCF     NEGATIVE
+        TCF     NEGATIVE_ZERO
+POSITIVE CA     ONE
+        TCF     STORE
+POSITIVE_ZERO CA TWO
+        TCF     STORE
+NEGATIVE CA     THREE
+        TCF     STORE
+NEGATIVE_ZERO CA FOUR
+STORE   TS      RESULT
+        HALT
+VALUE   OCT     {value}
+ONE     OCT     00001
+TWO     OCT     00002
+THREE   OCT     00003
+FOUR    OCT     00004
+RESULT  OCT     00000
+"""
+        for value, expected in (
+            ("00003", 1),
+            ("00000", 2),
+            ("77776", 3),
+            ("77777", 4),
+        ):
+            with self.subTest(value=value):
+                program = Program.assemble(source.format(value=value))
+                machine = AGC(program).run()
+                self.assertEqual(machine.read("RESULT"), expected)
+
+    def test_xch_swaps_and_mask_filters_bits(self):
+        source = """
+START   CA      LEFT
+        XCH     RIGHT
+        MASK    MASKWORD
+        TS      RESULT
+        HALT
+LEFT    OCT     00005
+RIGHT   OCT     00003
+MASKWORD OCT    00001
+RESULT  OCT     00000
+"""
+        machine = AGC(Program.assemble(source)).run()
+
+        self.assertEqual(machine.read("RIGHT"), 5)
+        self.assertEqual(machine.read("RESULT"), 1)
+
     def test_runs_subroutine_and_returns_through_q(self):
         source = """
 START   TC      ADDPAIR

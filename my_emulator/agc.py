@@ -10,8 +10,23 @@ WORD_BITS = 15
 WORD_MASK = (1 << WORD_BITS) - 1
 SIGN_BIT = 1 << (WORD_BITS - 1)
 
-INSTRUCTIONS = {"AD", "CA", "CS", "HALT", "TC", "TCF", "TS"}
+INSTRUCTIONS = {
+    "AD",
+    "CA",
+    "CCS",
+    "CS",
+    "HALT",
+    "INCR",
+    "MASK",
+    "NOOP",
+    "TC",
+    "TCF",
+    "TS",
+    "XCH",
+}
 DIRECTIVES = {"OCT"}
+MEMORY_INSTRUCTIONS = {"AD", "CA", "CCS", "CS", "INCR", "MASK", "TS", "XCH"}
+BRANCH_INSTRUCTIONS = {"TC", "TCF"}
 
 
 def encode_word(value: int) -> int:
@@ -93,7 +108,7 @@ class Program:
                 cells.append(None)
                 continue
 
-            expected_operands = 0 if op == "HALT" else 1
+            expected_operands = 0 if op in {"HALT", "NOOP"} else 1
             if len(args) != expected_operands:
                 raise ValueError(
                     f"line {line_number}: {op} expects {expected_operands} operand(s)"
@@ -102,27 +117,28 @@ class Program:
             cells.append(Instruction(op, operand, line_number))
 
         for cell in cells:
-            if cell is not None and cell.op in {
-                "AD",
-                "CA",
-                "CS",
-                "TC",
-                "TCF",
-                "TS",
-            }:
-                if cell.operand == "Q" and cell.op != "TC":
-                    raise ValueError(
-                        f"line {cell.line_number}: Q is only supported as a TC return target"
-                    )
-                if cell.operand != "Q" and cell.operand not in labels:
+            if cell is None or cell.operand is None:
+                continue
+            if cell.op in MEMORY_INSTRUCTIONS:
+                if cell.operand not in labels:
                     raise ValueError(
                         f"line {cell.line_number}: unknown label {cell.operand}"
                     )
-                if cell.operand in labels and cell.op in {"AD", "CA", "CS"}:
-                    if labels[cell.operand] not in data:
-                        raise ValueError(
-                            f"line {cell.line_number}: {cell.operand} is not data"
-                        )
+                if labels[cell.operand] not in data:
+                    raise ValueError(
+                        f"line {cell.line_number}: {cell.operand} is not data"
+                    )
+            elif cell.op in BRANCH_INSTRUCTIONS:
+                if cell.operand == "Q" and cell.op == "TC":
+                    continue
+                if cell.operand not in labels:
+                    raise ValueError(
+                        f"line {cell.line_number}: unknown label {cell.operand}"
+                    )
+                if labels[cell.operand] in data:
+                    raise ValueError(
+                        f"line {cell.line_number}: {cell.operand} is not an instruction"
+                    )
 
         return cls(tuple(cells), labels, data)
 
@@ -166,15 +182,34 @@ class AGC:
 
         if instruction.op == "HALT":
             self.halted = True
+        elif instruction.op == "NOOP":
+            pass
         elif instruction.op == "CA":
-            self.a = self.read(operand or "")
+            self.a = self._raw(operand or "")
         elif instruction.op == "AD":
-            self.a = decode_word(add_words(encode_word(self.a), self._raw(operand or "")))
+            self.a = add_words(self.a, self._raw(operand or ""))
         elif instruction.op == "CS":
-            self.a = decode_word((~self._raw(operand or "")) & WORD_MASK)
+            self.a = (~self._raw(operand or "")) & WORD_MASK
+        elif instruction.op == "CCS":
+            raw_value = self._raw(operand or "")
+            self.a = encode_word(abs(decode_word(raw_value)) - 1)
+            if raw_value == 0:
+                next_pc += 1
+            elif raw_value == WORD_MASK:
+                next_pc += 3
+            elif raw_value & SIGN_BIT:
+                next_pc += 2
+        elif instruction.op == "INCR":
+            address = self._address(operand or "")
+            self.memory[address] = add_words(self.memory[address], encode_word(1))
+        elif instruction.op == "MASK":
+            self.a &= self._raw(operand or "")
         elif instruction.op == "TS":
-            self.memory[self._address(operand or "")] = encode_word(self.a)
+            self.memory[self._address(operand or "")] = self.a
             self.a = 0
+        elif instruction.op == "XCH":
+            address = self._address(operand or "")
+            self.memory[address], self.a = self.a, self.memory[address]
         elif instruction.op in {"TC", "TCF"}:
             if instruction.op == "TC" and operand != "Q":
                 self.q = next_pc
@@ -205,7 +240,10 @@ def main() -> None:
 
     program = Program.assemble(args.program.read_text(encoding="utf-8"))
     machine = AGC(program, args.entry).run()
-    print(f"Stopped after {machine.steps} instructions; A={machine.a}, Q={machine.q}")
+    print(
+        f"Stopped after {machine.steps} instructions; "
+        f"A={decode_word(machine.a)}, Q={machine.q}"
+    )
     for label, address in program.labels.items():
         if address in machine.memory:
             print(f"{label} = {decode_word(machine.memory[address])}")
